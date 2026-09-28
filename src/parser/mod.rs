@@ -198,7 +198,36 @@ fn apply_option(opts: &mut ProcessOptions, key: &str, value: &str, line_num: usi
 }
 
 fn parse_ready_probe(value: &str, line_num: usize) -> Result<ReadyProbe, ParseError> {
-    if let Some(rest) = value.strip_prefix("http:") {
+    if let Some(rest) = value.strip_prefix("http+unix:") {
+        // Parse format: <socket>[:/<path>][=<status>]
+        let (rest, expected_status) = if let Some(idx) = rest.rfind('=') {
+            let status_str = &rest[idx + 1..];
+            let status: u16 = status_str.parse().map_err(|_| ParseError {
+                line: line_num,
+                message: format!("invalid status code in ready probe: {}", status_str),
+            })?;
+            (&rest[..idx], Some(status))
+        } else {
+            (rest, None)
+        };
+
+        let (socket, path) = if let Some(idx) = rest.rfind(":/") {
+            (&rest[..idx], rest[idx + 1..].to_string())
+        } else {
+            (rest, "/".to_string())
+        };
+        if socket.is_empty() {
+            return Err(ParseError {
+                line: line_num,
+                message: "http+unix probe requires a socket path".to_string(),
+            });
+        }
+        Ok(ReadyProbe::HttpUnix {
+            socket: socket.into(),
+            path,
+            expected_status,
+        })
+    } else if let Some(rest) = value.strip_prefix("http:") {
         // Parse format: <port>[/<path>][=<status>]
         // First, check for =<status> suffix
         let (rest, expected_status) = if let Some(idx) = rest.rfind('=') {
@@ -455,6 +484,41 @@ mod tests {
                 expected_status: Some(201),
             })
         );
+    }
+
+    #[test]
+    fn test_ready_probe_http_unix() {
+        let input = "api ready=http+unix:/tmp/app.sock: ./api";
+        let procfile = parse(input).unwrap();
+        assert_eq!(
+            procfile.processes[0].options.ready,
+            Some(ReadyProbe::HttpUnix {
+                socket: "/tmp/app.sock".into(),
+                path: "/".to_string(),
+                expected_status: None,
+            })
+        );
+    }
+
+    #[test]
+    fn test_ready_probe_http_unix_with_path_and_status() {
+        let input = "api ready=http+unix:/tmp/app.sock:/health=204: ./api";
+        let procfile = parse(input).unwrap();
+        assert_eq!(
+            procfile.processes[0].options.ready,
+            Some(ReadyProbe::HttpUnix {
+                socket: "/tmp/app.sock".into(),
+                path: "/health".to_string(),
+                expected_status: Some(204),
+            })
+        );
+    }
+
+    #[test]
+    fn test_ready_probe_http_unix_requires_socket() {
+        let input = "api ready=http+unix::/health: ./api";
+        let err = parse(input).unwrap_err();
+        assert!(err.message.contains("requires a socket path"));
     }
 
     #[test]

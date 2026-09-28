@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -56,6 +57,11 @@ pub enum ReadyProbe {
     },
     Http {
         port: u16,
+        path: String,
+        expected_status: Option<u16>,
+    },
+    HttpUnix {
+        socket: PathBuf,
         path: String,
         expected_status: Option<u16>,
     },

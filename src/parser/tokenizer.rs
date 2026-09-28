@@ -9,6 +9,7 @@ fn bare_word(input: &mut &str) -> ModalResult<String> {
             c.is_ascii_alphanumeric()
                 || c == '_'
                 || c == '-'
+                || c == '+'
                 || c == '/'
                 || c == '.'
                 || c == '*'
@@ -458,6 +459,13 @@ mod tests {
         let mut input = "ready=http:8080/health: cmd";
         let tokens = tokenize_before_colon(&mut input).unwrap();
         assert_eq!(tokens, vec!["ready", "=", "http:8080/health"]);
+    }
+
+    #[test]
+    fn test_token_with_http_unix_probe() {
+        let mut input = "ready=http+unix:/tmp/app.sock:/health: cmd";
+        let tokens = tokenize_before_colon(&mut input).unwrap();
+        assert_eq!(tokens, vec!["ready", "=", "http+unix:/tmp/app.sock:/health"]);
     }
 
     #[test]

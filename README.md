@@ -232,13 +232,16 @@ On `SIGINT` or `SIGTERM` to proctor itself:
 
 The `ready` option defines how proctor determines a process is ready (for `after=` dependents).
 
-| Format                            | Behaviour                                                              |
-|-----------------------------------|------------------------------------------------------------------------|
-| `<port>`                          | Poll `localhost:<port>` until a TCP connection succeeds                |
-| `http:<port>[/<path>][=<status>]` | Poll `http://localhost:<port>[/<path>]` for the expected status code   |
-| `exec:<command>`                  | Run `<command>` via shell; ready when it exits 0                       |
+| Format                                            | Behaviour                                                              |
+|---------------------------------------------------|------------------------------------------------------------------------|
+| `<port>`                                          | Poll `localhost:<port>` until a TCP connection succeeds                |
+| `http:<port>[/<path>][=<status>]`                 | Poll `http://localhost:<port>[/<path>]` for the expected status code   |
+| `http+unix:<socket>[:/<path>][=<status>]`         | Poll HTTP over a Unix socket for the expected status code              |
+| `exec:<command>`                                  | Run `<command>` via shell; ready when it exits 0                       |
 
 If no `=<status>` is specified for HTTP probes, any non-5xx response is accepted. If `=<status>` is specified, only that exact status code is accepted.
+
+For HTTP over a Unix socket, use `:/` to separate the socket path from the request path. For example, `ready=http+unix:/tmp/app.sock:/health=200` connects to `/tmp/app.sock` and requests `/health`. If the request path is omitted, it defaults to `/`.
 
 With no `ready` option: long-running processes are ready immediately on start; one-shot processes are ready on exit 0.
 

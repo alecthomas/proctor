@@ -1,6 +1,16 @@
 use crate::parser::ReadyProbe;
+use nix::errno::Errno;
+use nix::fcntl::{FcntlArg, FdFlag, OFlag, fcntl};
+use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+use nix::sys::socket::{
+    AddressFamily, SockFlag, SockType, UnixAddr, connect, getsockopt, socket, sockopt::SocketError,
+};
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::net::TcpStream;
+use std::os::fd::{AsFd, AsRawFd};
+use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const POLL_INTERVAL: Duration = Duration::from_millis(250);
@@ -38,6 +48,11 @@ fn check_probe(probe: &ReadyProbe, env: &HashMap<String, String>) -> bool {
             path,
             expected_status,
         } => check_http(*port, path, *expected_status),
+        ReadyProbe::HttpUnix {
+            socket,
+            path,
+            expected_status,
+        } => check_http_unix(socket, path, *expected_status),
         ReadyProbe::Exec { command } => check_exec(command, env),
     }
 }
@@ -62,18 +77,11 @@ fn check_http(port: u16, path: &str, expected_status: Option<u16>) -> bool {
 }
 
 fn check_http_addr(addr: &str, port: u16, path: &str, expected_status: Option<u16>) -> bool {
-    // Build a minimal HTTP/1.0 request
-    let path = if path.starts_with('/') {
-        path.to_string()
-    } else {
-        format!("/{}", path)
+    let socket_addr = match addr.parse() {
+        Ok(addr) => addr,
+        Err(_) => return false,
     };
-    let request = format!(
-        "GET {} HTTP/1.0\r\nHost: localhost:{}\r\nConnection: close\r\n\r\n",
-        path, port
-    );
-
-    let stream = match TcpStream::connect_timeout(&addr.parse().unwrap(), CONNECT_TIMEOUT) {
+    let mut stream = match TcpStream::connect_timeout(&socket_addr, CONNECT_TIMEOUT) {
         Ok(s) => s,
         Err(_) => return false,
     };
@@ -85,8 +93,57 @@ fn check_http_addr(addr: &str, port: u16, path: &str, expected_status: Option<u1
         return false;
     }
 
-    use std::io::{Read, Write};
-    let mut stream = stream;
+    check_http_stream(&mut stream, path, &format!("localhost:{}", port), expected_status)
+}
+
+/// Attempts an HTTP GET over a Unix domain socket.
+fn check_http_unix(socket_path: &Path, path: &str, expected_status: Option<u16>) -> bool {
+    let mut stream = match connect_unix(socket_path) {
+        Some(stream) => stream,
+        None => return false,
+    };
+
+    if stream.set_read_timeout(Some(CONNECT_TIMEOUT)).is_err() {
+        return false;
+    }
+    if stream.set_write_timeout(Some(CONNECT_TIMEOUT)).is_err() {
+        return false;
+    }
+
+    check_http_stream(&mut stream, path, "localhost", expected_status)
+}
+
+/// Connects without allowing a blocked Unix socket to stall the orchestrator.
+fn connect_unix(socket_path: &Path) -> Option<UnixStream> {
+    let fd = socket(AddressFamily::Unix, SockType::Stream, SockFlag::empty(), None).ok()?;
+    let addr = UnixAddr::new(socket_path).ok()?;
+    fcntl(fd.as_raw_fd(), FcntlArg::F_SETFD(FdFlag::FD_CLOEXEC)).ok()?;
+    fcntl(fd.as_raw_fd(), FcntlArg::F_SETFL(OFlag::O_NONBLOCK)).ok()?;
+
+    match connect(fd.as_raw_fd(), &addr) {
+        Ok(()) => {}
+        Err(Errno::EINPROGRESS) => {
+            let mut poll_fds = [PollFd::new(fd.as_fd(), PollFlags::POLLOUT)];
+            let timeout = PollTimeout::try_from(CONNECT_TIMEOUT).ok()?;
+            if poll(&mut poll_fds, timeout).ok()? == 0 || getsockopt(&fd, SocketError).ok()? != 0 {
+                return None;
+            }
+        }
+        Err(_) => return None,
+    }
+
+    let stream = UnixStream::from(fd);
+    stream.set_nonblocking(false).ok()?;
+    Some(stream)
+}
+
+fn check_http_stream(stream: &mut (impl Read + Write), path: &str, host: &str, expected_status: Option<u16>) -> bool {
+    let path = if path.starts_with('/') {
+        path.to_string()
+    } else {
+        format!("/{}", path)
+    };
+    let request = format!("GET {} HTTP/1.0\r\nHost: {}\r\nConnection: close\r\n\r\n", path, host);
 
     if stream.write_all(request.as_bytes()).is_err() {
         return false;
@@ -142,6 +199,7 @@ pub fn is_ready(probe: &ReadyProbe, env: &HashMap<String, String>) -> bool {
 mod tests {
     use super::*;
     use std::net::TcpListener;
+    use std::os::unix::net::UnixListener;
     use std::thread;
 
     #[test]
@@ -219,6 +277,36 @@ mod tests {
     #[test]
     fn test_http_probe_failure() {
         assert!(!check_http(59998, "/", None));
+    }
+
+    #[test]
+    fn test_http_unix_probe_success() {
+        let socket_path = std::env::temp_dir().join(format!("proctor-http-unix-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket_path);
+        let listener = UnixListener::bind(&socket_path).unwrap();
+
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 256];
+            let n = stream.read(&mut request).unwrap();
+            stream
+                .write_all(b"HTTP/1.0 204 No Content\r\nContent-Length: 0\r\n\r\n")
+                .unwrap();
+            String::from_utf8_lossy(&request[..n]).into_owned()
+        });
+
+        assert!(check_http_unix(&socket_path, "/health", Some(204)));
+        let request = handle.join().unwrap();
+        assert!(request.starts_with("GET /health HTTP/1.0\r\n"));
+        assert!(request.contains("\r\nHost: localhost\r\n"));
+        std::fs::remove_file(socket_path).unwrap();
+    }
+
+    #[test]
+    fn test_http_unix_probe_failure() {
+        let socket_path = std::env::temp_dir().join(format!("proctor-http-unix-missing-{}.sock", std::process::id()));
+        let _ = std::fs::remove_file(&socket_path);
+        assert!(!check_http_unix(&socket_path, "/", None));
     }
 
     #[test]
