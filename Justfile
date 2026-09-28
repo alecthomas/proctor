@@ -1,6 +1,13 @@
 _help:
     @just -l
 
+# Release new version
+bump:
+    #!/bin/bash
+    test "$(svu current)" = "$(svu next)" && exit 0
+    git tag "$(svu next)"
+    echo "Bumped to $(svu next)"
+
 # Lint the project
 lint:
     cargo fmt -- --check
