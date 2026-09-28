@@ -6,6 +6,7 @@ bump:
     #!/bin/bash
     test "$(svu current)" = "$(svu next)" && exit 0
     git tag "$(svu next)"
+    git push --tags
     echo "Bumped to $(svu next)"
 
 # Lint the project
