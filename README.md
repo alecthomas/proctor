@@ -243,6 +243,8 @@ If no `=<status>` is specified for HTTP probes, any non-5xx response is accepted
 
 For HTTP over a Unix socket, use `:/` to separate the socket path from the request path. For example, `ready=http+unix:/tmp/app.sock:/health=200` connects to `/tmp/app.sock` and requests `/health`. If the request path is omitted, it defaults to `/`.
 
+For exec probes, quote a command that contains spaces, for example `ready="exec:pg_isready -h localhost"`. Shell quoting rules apply, so `ready='exec:...'` and `ready=exec:"..."` also work. Without quotes, only the first word is the probe command and the remaining words are treated as watch patterns.
+
 With no `ready` option: long-running processes are ready immediately on start; one-shot processes are ready on exit 0.
 
 Readiness polling begins when the process starts, with a 250ms interval and a 30s timeout (override per process with the `timeout` option). If the timeout is exceeded, proctor logs an error and aborts.

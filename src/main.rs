@@ -18,7 +18,8 @@ PROCFILE SYNTAX:
 
 OPTIONS:
   after=name[,name2]   Wait for dependencies before starting
-  ready=PROBE          Readiness probe (PORT, http:PORT[/PATH], http+unix:SOCKET[:/PATH])
+  ready=PROBE          Readiness probe (PORT, http:PORT[/PATH], http+unix:SOCKET[:/PATH],
+                       exec:COMMAND). Quote a COMMAND with spaces: ready=\"exec:CMD ARGS\"
   timeout=30s          Readiness probe timeout (requires ready)
   signal=TERM          Reload signal (HUP, INT, TERM, KILL, USR1, USR2)
   debounce=500ms       File watch debounce interval
