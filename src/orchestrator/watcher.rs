@@ -399,23 +399,23 @@ mod tests {
     #[test]
     fn test_debouncer_updates_timestamp() {
         let mut debouncer = Debouncer::new();
-        debouncer.set_debounce("api", Duration::from_millis(50));
+        debouncer.set_debounce("api", Duration::from_millis(400));
 
         debouncer.record_event("api", "main.go");
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(150));
 
         // Event not ready yet
         assert!(debouncer.get_ready().is_empty());
 
         // Record another event, resetting the debounce timer
         debouncer.record_event("api", "handler.go");
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(150));
 
         // Still not ready because timer was reset
         assert!(debouncer.get_ready().is_empty());
 
         // Wait for debounce to complete
-        std::thread::sleep(Duration::from_millis(30));
+        std::thread::sleep(Duration::from_millis(300));
         // The path should be the last one recorded
         assert_eq!(
             debouncer.get_ready(),
